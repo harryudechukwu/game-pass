@@ -13,14 +13,16 @@ type Frame = {
   ngLabel: number; anLabel: number; cities: number; pin: number; photos: number; dim: number; caption: number; spin: boolean;
 };
 type Group = { cls: number; fade: number; shared: number; start: number; end: number };
-// STRIDE floats per point: lon, sin(lat), cos(lat), class, edge alpha, shared (also a point of the next-coarser grid)
+// STRIDE floats per point: lon, sin(lat), cos(lat), class, edge alpha, shared (also a point of the next-coarser grid), random
 type Layer = { stepDeg: number; n: number; data: Float32Array; groups: Group[] };
 type View = { W: number; H: number; dpr: number; cx: number; cy: number; R: number; lam0: number; sP: number; cP: number };
 // per layer: alpha of its own new points, alpha of points it shares with the coarser grid; back = far side of the globe
 type Paint = { colors: number[][]; alphas: number[]; sizes: number[]; layer: number[]; shared: number[]; back: number; radius: number };
+/** dots: the tidy dot-matrix map. particles: fine scattered specks, crisp and still, for dark backgrounds. */
+type Look = "dots" | "particles";
 type GridSpec = { lon0: number; lat0: number; step: number; cols: number; rows: number; land: string; ng: string; an: string };
 
-const STRIDE = 6;
+const STRIDE = 7;
 const DEG = Math.PI / 180;
 const NG = [8.68, 9.08] as const;
 const AN = [ANAMBRA_CENTER[0], ANAMBRA_CENTER[1]] as const;
@@ -111,6 +113,8 @@ function bits(b64: string) {
 type Raw = { lon: number; lat: number; cls: number; fade: number; shared: number };
 
 // Points are sorted into (class, edge-fade, shared) groups so the 2D fallback can batch them.
+const hash = (a: number, b: number) => { const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return n - Math.floor(n); };
+
 function toLayer(raw: Raw[], stepDeg: number): Layer {
   const key = (p: Raw) => p.cls * 8 + p.fade * 2 + p.shared;
   raw.sort((a, b) => key(a) - key(b));
@@ -118,7 +122,7 @@ function toLayer(raw: Raw[], stepDeg: number): Layer {
   raw.forEach((p, i) => {
     const o = i * STRIDE;
     data[o] = p.lon * DEG; data[o + 1] = Math.sin(p.lat * DEG); data[o + 2] = Math.cos(p.lat * DEG);
-    data[o + 3] = p.cls; data[o + 4] = FADE[p.fade]; data[o + 5] = p.shared;
+    data[o + 3] = p.cls; data[o + 4] = FADE[p.fade]; data[o + 5] = p.shared; data[o + 6] = hash(p.lon * 7.3, p.lat * 5.1);
     const g = groups[groups.length - 1];
     if (g && key(raw[g.start]) === key(p)) g.end = i + 1;
     else groups.push({ cls: p.cls, fade: p.fade, shared: p.shared, start: i, end: i + 1 });
@@ -135,14 +139,17 @@ function edgeFade(lon: number, lat: number, box: GridSpec) {
 
 // nested: the grid is 3× finer than the previous one and aligned to it, so points at
 // (row, col) ≡ (1, 1) mod 3 coincide with the coarser grid's points.
-function gridLayer(spec: GridSpec, river: number[], nested: boolean): Layer {
+// scatter: how far a point is nudged off the grid. A point that also belongs to a coarser grid gets
+// that grid's nudge, so it still lands exactly on its twin while the levels cross-fade.
+function gridLayer(spec: GridSpec, river: number[], nested: boolean, scatter?: (i: number, j: number) => [number, number]): Layer {
   const land = bits(spec.land), ng = bits(spec.ng), an = bits(spec.an), raw: Raw[] = [];
   let li = 0, ni = 0;
   for (let i = 0; i < spec.rows; i++) for (let j = 0; j < spec.cols; j++) {
     if (!land(i * spec.cols + j)) continue;
     const cls = ng(li++) ? (an(ni++) ? 2 : 1) : 0;
     const lon = spec.lon0 + (j + 0.5) * spec.step, lat = spec.lat0 + (i + 0.5) * spec.step, fade = edgeFade(lon, lat, spec);
-    if (fade >= 0) raw.push({ lon, lat, cls, fade, shared: nested && i % 3 === 1 && j % 3 === 1 ? 1 : 0 });
+    const [dx, dy] = scatter?.(i, j) ?? [0, 0];
+    if (fade >= 0) raw.push({ lon: lon + dx, lat: lat + dy, cls, fade, shared: nested && i % 3 === 1 && j % 3 === 1 ? 1 : 0 });
   }
   for (let i = 0; i < river.length; i += 2) {
     const lon = river[i] / 1000, lat = river[i + 1] / 1000, fade = edgeFade(lon, lat, spec);
@@ -151,18 +158,28 @@ function gridLayer(spec: GridSpec, river: number[], nested: boolean): Layer {
   return toLayer(raw, spec.step);
 }
 
-let layersCache: Layer[] | null = null;
-function layers(): Layer[] {
-  if (layersCache) return layersCache;
+const layersCache: Partial<Record<Look, Layer[]>> = {};
+function layers(look: Look): Layer[] {
+  const cached = layersCache[look];
+  if (cached) return cached;
+  const loose = look === "particles";
   const r0: Raw[] = [];
   const land = bits(L0.land), ng = bits(L0.ng);
   let k = 0, li = 0;
   for (let i = 0; i < L0.rows; i++) {
     const lat = -90 + ((i + 0.5) * 180) / L0.rows;
-    for (let j = 0; j < L0.cols[i]; j++, k++) if (land(k)) r0.push({ lon: -180 + ((j + 0.5) * 360) / L0.cols[i], lat, cls: ng(li++), fade: 0, shared: 0 });
+    for (let j = 0; j < L0.cols[i]; j++, k++) {
+      const nudge = loose ? 0.95 : 0, lon = -180 + ((j + 0.5 + (hash(i, j) - 0.5) * nudge) * 360) / L0.cols[i], y = lat + ((hash(j, i + 9) - 0.5) * nudge * 180) / L0.rows;
+      if (land(k)) r0.push({ lon, lat: y, cls: ng(li++), fade: 0, shared: 0 });
+      // a little dust over the oceans softens the coastlines into the background
+      else if (loose && hash(i + 3, j) < 0.07) r0.push({ lon, lat: y, cls: 0, fade: 2, shared: 0 });
+    }
   }
-  layersCache = [toLayer(r0, 180 / L0.rows), gridLayer(L1, RIVER1, false), gridLayer(LM, RIVERM, true), gridLayer(L2, RIVER2, true)];
-  return layersCache;
+  const nudge = (step: number, seed: number) => (i: number, j: number): [number, number] => [(hash(i + seed, j) - 0.5) * step * 0.95, (hash(j + seed, i + 4) - 0.5) * step * 0.95];
+  const coarse = (at: (i: number, j: number) => [number, number], own: (i: number, j: number) => [number, number], di: number, dj: number) => (i: number, j: number) => (i % 3 === 1 && j % 3 === 1 ? at((i - 1) / 3 + di, (j - 1) / 3 + dj) : own(i, j));
+  const s1 = nudge(L1.step, 1), cells = (fine: GridSpec, by: GridSpec) => [Math.round((fine.lat0 - by.lat0) / by.step), Math.round((fine.lon0 - by.lon0) / by.step)] as const;
+  const sM = coarse(s1, nudge(LM.step, 2), ...cells(LM, L1)), s2 = coarse(sM, nudge(L2.step, 3), ...cells(L2, LM));
+  return (layersCache[look] = [toLayer(r0, 180 / L0.rows), gridLayer(L1, RIVER1, false, loose ? s1 : undefined), gridLayer(LM, RIVERM, true, loose ? sM : undefined), gridLayer(L2, RIVER2, true, loose ? s2 : undefined)]);
 }
 
 const RIVER_LABEL = (() => {
@@ -185,10 +202,10 @@ const LABELS: { text: string; lon: number; lat: number; kind: "region" | "river"
 
 const VERT = `
 attribute vec4 a_geo;
-attribute vec2 a_meta;
+attribute vec3 a_meta;
 uniform vec2 u_view;
 uniform vec2 u_center;
-uniform float u_R, u_lam0, u_sP, u_cP, u_dpr, u_radius, u_back, u_layer, u_shared;
+uniform float u_R, u_lam0, u_sP, u_cP, u_dpr, u_radius, u_back, u_layer, u_shared, u_loose;
 uniform vec3 u_color[4];
 uniform float u_alpha[4];
 uniform float u_size[4];
@@ -207,6 +224,16 @@ void main() {
   a *= a_meta.x * mix(u_layer, u_shared, a_meta.y);
   if (depth <= 0.0) a *= u_back;
   else if (depth <= 0.22) a *= 0.55;
+  if (u_loose > 0.5) {
+    // grains of slightly different size and strength
+    float k = a_meta.z;
+    // fine even when zoomed right in, with Anambra just large enough to keep its shape
+    size = min(size, a_geo.w > 1.5 && a_geo.w < 2.5 ? 2.3 : 1.35) * (.68 + .45 * k * k);
+    a *= .6 + .4 * fract(k * 57.3);
+    // thin out toward the top and bottom, so the section has no visible edge
+    float y = p.y / u_view.y;
+    a *= smoothstep(.02, .24, y) * (1. - smoothstep(.72, .98, y));
+  }
   v_color = vec4(col, a);
   gl_PointSize = size * 2.0 * u_dpr;
   gl_Position = a > 0.003 ? vec4(p.x / u_view.x * 2.0 - 1.0, 1.0 - p.y / u_view.y * 2.0, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
@@ -225,7 +252,7 @@ void main() {
 type Renderer = { draw: (v: View, p: Paint) => void; dispose: () => void };
 
 // WebGL: every point is uploaded once and projected on the GPU, so a frame is a few uniforms + a draw per layer.
-function glRenderer(canvas: HTMLCanvasElement, data: Layer[], onRestore: () => void): Renderer | null {
+function glRenderer(canvas: HTMLCanvasElement, data: Layer[], look: Look, onRestore: () => void): Renderer | null {
   const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false });
   if (!gl) return null;
   let prog: WebGLProgram | null = null, bufs: (WebGLBuffer | null)[] = [];
@@ -237,7 +264,7 @@ function glRenderer(canvas: HTMLCanvasElement, data: Layer[], onRestore: () => v
     gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
     prog = program;
-    loc = Object.fromEntries(["u_view", "u_center", "u_R", "u_lam0", "u_sP", "u_cP", "u_dpr", "u_radius", "u_back", "u_layer", "u_shared", "u_color", "u_alpha", "u_size"].map((n) => [n, gl.getUniformLocation(program, n)]));
+    loc = Object.fromEntries(["u_view", "u_center", "u_R", "u_lam0", "u_sP", "u_cP", "u_dpr", "u_radius", "u_back", "u_layer", "u_shared", "u_loose", "u_color", "u_alpha", "u_size"].map((n) => [n, gl.getUniformLocation(program, n)]));
     aGeo = gl.getAttribLocation(program, "a_geo"); aMeta = gl.getAttribLocation(program, "a_meta");
     bufs = data.map((L) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, L.data, gl.STATIC_DRAW); return b; });
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -258,13 +285,14 @@ function glRenderer(canvas: HTMLCanvasElement, data: Layer[], onRestore: () => v
       gl.uniform2f(loc.u_view, v.W, v.H); gl.uniform2f(loc.u_center, v.cx, v.cy);
       gl.uniform1f(loc.u_R, v.R); gl.uniform1f(loc.u_lam0, v.lam0); gl.uniform1f(loc.u_sP, v.sP); gl.uniform1f(loc.u_cP, v.cP);
       gl.uniform1f(loc.u_dpr, v.dpr); gl.uniform1f(loc.u_radius, p.radius);
+      gl.uniform1f(loc.u_loose, look === "particles" ? 1 : 0);
       gl.uniform3fv(loc.u_color, p.colors.flat().map((c) => c / 255)); gl.uniform1fv(loc.u_alpha, p.alphas); gl.uniform1fv(loc.u_size, p.sizes);
       gl.enableVertexAttribArray(aGeo); gl.enableVertexAttribArray(aMeta);
       data.forEach((L, i) => {
         if (p.layer[i] <= 0.005 && p.shared[i] <= 0.005) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, bufs[i]);
         gl.vertexAttribPointer(aGeo, 4, gl.FLOAT, false, STRIDE * 4, 0);
-        gl.vertexAttribPointer(aMeta, 2, gl.FLOAT, false, STRIDE * 4, 16);
+        gl.vertexAttribPointer(aMeta, 3, gl.FLOAT, false, STRIDE * 4, 16);
         gl.uniform1f(loc.u_layer, p.layer[i]); gl.uniform1f(loc.u_shared, p.shared[i]); gl.uniform1f(loc.u_back, i === 0 ? p.back : 0);
         gl.drawArrays(gl.POINTS, 0, L.n);
       });
@@ -314,7 +342,7 @@ function canvasRenderer(canvas: HTMLCanvasElement, data: Layer[]): Renderer | nu
   };
 }
 
-export function GlobeStory({ photos }: { photos: StoryPhoto[] }) {
+export function GlobeStory({ photos, look = "dots" }: { photos: StoryPhoto[]; look?: Look }) {
   const sectionRef = useRef<HTMLElement>(null);
   const stickyRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -334,8 +362,8 @@ export function GlobeStory({ photos }: { photos: StoryPhoto[] }) {
     const section = sectionEl, sticky = stickyEl, canvas = canvasEl;
     const tl = timeline(hasPhotos);
     const total = tl.reduce((s, [, len]) => s + len, 0);
-    const data = layers();
-    const maybeRenderer = glRenderer(canvas, data, () => { dirty = true; }) ?? canvasRenderer(canvas, data);
+    const data = layers(look);
+    const maybeRenderer = glRenderer(canvas, data, look, () => { dirty = true; }) ?? canvasRenderer(canvas, data);
     if (!maybeRenderer) return;
     const renderer = maybeRenderer;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -465,6 +493,7 @@ export function GlobeStory({ photos }: { photos: StoryPhoto[] }) {
     };
 
     resize();
+    render(frameAt(0, tl, z, 0)); // the first draw is the slow one: get it done before anyone scrolls here
     const ro = new ResizeObserver(() => { resize(); dirty = true; });
     ro.observe(sticky);
     const io = new IntersectionObserver(([entry]) => {
@@ -473,7 +502,7 @@ export function GlobeStory({ photos }: { photos: StoryPhoto[] }) {
     }, { rootMargin: "200px 0px" });
     io.observe(section);
     return () => { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); renderer.dispose(); };
-  }, [hasPhotos]);
+  }, [hasPhotos, look]);
 
   const captions = hasPhotos ? CAPTIONS : CAPTIONS.slice(0, 4);
 

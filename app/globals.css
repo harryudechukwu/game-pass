@@ -582,18 +582,6 @@ input[type="number"]::-webkit-inner-spin-button {
 .gp-hint { font-size: 12px; font-weight: 500; color: var(--gp-sub); }
 
 /* ── public landing page ── */
-/* clip, not hidden: hidden would turn this into a scroll container and break the sticky globe */
-/* --story-rgb: the globe story background, toned to match the hero sky */
-.cc-site { --story-rgb: 36, 103, 155; overflow-x: clip; background: #f7fbff; color: #0d47a1; }
-.cc-landing { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 110px 24px 96px; position: relative; overflow: hidden; text-align: center; isolation: isolate; }
-.cc-landing::before { content: ""; position: absolute; inset: 0; z-index: -2; background-image: url("/img/cc-bg-mobile.jpg"); background-size: cover; background-position: center; }
-@media (min-width: 768px) { .cc-landing::before { background-image: url("/img/cc-bg-desktop.png"); } }
-/* the bottom of the hero fades into the globe story background below */
-.cc-landing::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgba(10, 26, 64, 0.5) 0%, rgba(10, 26, 64, 0.32) 50%, rgba(var(--story-rgb), 0.9) 86%, rgb(var(--story-rgb)) 100%); }
-.cc-landing-inner { width: 100%; max-width: 560px; color: #fff; animation: gp-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.cc-landing-title { font-size: 38px; font-weight: 800; letter-spacing: -0.6px; line-height: 1.08; }
-.cc-landing-sub { font-size: 17px; font-weight: 500; margin-top: 14px; line-height: 1.45; color: rgba(255, 255, 255, 0.86); }
-.cc-landing-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 30px; }
 .cc-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 54px; border-radius: 14px; font-family: inherit; font-weight: 700; font-size: 16px; letter-spacing: -0.4px; text-decoration: none; cursor: pointer; }
 .cc-btn--primary { background: #5a95f2; color: #fff; border: 1px solid #2170ed; border-bottom-width: 3px; }
 .cc-btn--primary:hover { background: #4d86ea; }
@@ -601,11 +589,6 @@ input[type="number"]::-webkit-inner-spin-button {
 .cc-btn--ghost:hover { background: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.17)); }
 .cc-btn--light { background: #fff; color: #0d47a1; border: 1px solid #c9defa; border-bottom-width: 3px; }
 .cc-btn--light:hover { background: #f0f7ff; }
-.cc-public-nav { position: absolute; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; justify-content: space-between; gap: 24px; width: min(100%, 1220px); padding: 22px 24px; color: #fff; text-align: left; }
-.cc-public-brand { display: inline-flex; align-items: center; gap: 9px; color: inherit; font-size: 20px; font-weight: 800; text-decoration: none; white-space: nowrap; }
-.cc-public-nav-links { display: none; align-items: center; gap: 24px; }
-.cc-public-nav-links a { color: rgba(255,255,255,.9); font-size: 15px; font-weight: 700; text-decoration: none; }
-.cc-public-nav-links a:hover { color: #fff; text-decoration: underline; text-underline-offset: 5px; }
 .cc-eyebrow { margin: 0 0 10px; color: #4c86dc; font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 
 /* scroll story: dotted globe → Nigeria → Anambra → Ogidi → venue photos.
@@ -641,38 +624,14 @@ input[type="number"]::-webkit-inner-spin-button {
 .cc-story-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: min(980px, 100%, calc(138svh - 140px)); }
 .cc-story-photo { flex: 0 0 calc((100% - 10px) / 2); aspect-ratio: 4 / 3; overflow: hidden; border: 1px solid rgba(187, 222, 251, 0.55); border-bottom-width: 3px; border-radius: 16px; background: rgba(16, 58, 99, 0.6); opacity: 0; visibility: hidden; will-change: transform, opacity; }
 .cc-story-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
-/* the story background brightens into the light visit section */
-.cc-dawn { height: 40vh; height: 40svh; background: linear-gradient(180deg, rgb(var(--story-rgb)) 0%, #3b7db7 28%, #6fa6d9 55%, #b3d4f3 80%, #e4f3ff 100%); }
 
-.cc-visit { padding: 8px 24px 96px; background: linear-gradient(180deg, #e4f3ff, #f7fbff 70%); text-align: center; }
-.cc-visit-inner { display: flex; flex-direction: column; align-items: center; max-width: 620px; margin: 0 auto; }
-.cc-visit-badge { display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; margin-bottom: 18px; border: 1px solid #bbdefb; border-bottom-width: 3px; border-radius: 20px; background: #fff; color: #0d47a1; }
-.cc-visit h2 { margin: 0; color: #103e83; font-size: clamp(30px, 4vw, 46px); font-weight: 800; line-height: 1.1; letter-spacing: -.04em; }
-.cc-visit-inner > p:not(.cc-eyebrow):not(.cc-visit-address) { margin: 15px 0 0; color: #56749c; font-size: 17px; line-height: 1.55; }
-.cc-visit-address { margin: 18px 0 0; color: #174b97; font-size: 16px; font-weight: 800; }
-.cc-visit-hours { width: 100%; max-width: 420px; margin-top: 24px; padding: 18px 20px; border: 1px solid #d4e5f8; border-bottom-width: 3px; border-radius: 18px; background: #fff; text-align: left; }
-.cc-visit-hours h3 { margin: 0 0 11px; color: #174b97; font-size: 16px; font-weight: 800; }
-.cc-visit-hours dl { display: grid; gap: 8px; margin: 0; }
-.cc-visit-hours dl > div { display: flex; justify-content: space-between; gap: 20px; color: #57749a; font-size: 14px; }
-.cc-visit-hours dd { margin: 0; color: #103e83; font-weight: 700; white-space: nowrap; }
-.cc-visit-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 11px; margin-top: 24px; }
-.cc-visit-actions .cc-btn { min-width: 210px; padding: 0 20px; }
-.cc-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 30px; padding: 32px max(24px, calc((100vw - 1140px) / 2)); background: #103e83; color: #fff; }
-.cc-footer-brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; font-size: 18px; font-weight: 800; text-decoration: none; }
-.cc-footer p { margin: 0; color: rgba(255,255,255,.7); font-size: 14px; }
-.cc-footer > div { display: flex; flex-wrap: wrap; gap: 18px; }
-.cc-footer > div a { color: rgba(255,255,255,.9); font-size: 14px; font-weight: 600; text-decoration: none; }
-.cc-footer > div a:hover { text-decoration: underline; }
-@media (min-width: 700px) { .cc-public-nav-links { display: flex; } .cc-story-grid { gap: 16px; } .cc-story-photo { flex-basis: calc((100% - 32px) / 3); } }
+@media (min-width: 700px) { .cc-story-grid { gap: 16px; } .cc-story-photo { flex-basis: calc((100% - 32px) / 3); } }
 @media (prefers-reduced-motion: reduce) { .cc-story-pin-ring { animation: none; opacity: 0.6; } .cc-story-caption { transition: none; } }
 
 @keyframes pop-in { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: scale(1); } }
 .pop-in { animation: pop-in 0.18s ease-out both; }
 @media (prefers-reduced-motion: reduce) { .pop-in { animation: none; } }
 @media (min-width: 600px) {
-  .cc-landing-title { font-size: 52px; }
-  .cc-landing-sub { font-size: 19px; }
-  .cc-landing-actions { flex-direction: row; justify-content: center; }
   .cc-btn { min-width: 210px; }
 }
 

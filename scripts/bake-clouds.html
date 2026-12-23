@@ -1,0 +1,127 @@
+<!doctype html>
+<!--
+  Makes the clouds for the 3D story's sky: public/img/vr-clouds.webp. They're drawn here once
+  because working them out in the visitor's browser froze the page. To change them, edit the
+  shapes or the shader, open this file in a desktop browser and save the image over the old one.
+-->
+<meta charset="utf-8"><title>Bake the 3D story's clouds</title>
+<style>body{margin:24px;background:linear-gradient(#2f9dfb,#8fd0ff);font:16px system-ui}img{display:block;width:100%;max-width:1400px;margin:12px 0}</style>
+<div id="out">Drawing…</div>
+<script>
+const gl = Object.assign(document.createElement("canvas"), { width: 2048, height: 1024 }).getContext("webgl2", { alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false });
+const rng = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+function program(fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, "#version 300 es\nin vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }"], [gl.FRAGMENT_SHADER, "#version 300 es\nprecision highp float; precision highp sampler3D; out vec4 o;\n" + fs]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); }
+  gl.bindAttribLocation(p, 0, "a"); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error("link: " + gl.getProgramInfoLog(p)); gl.useProgram(p);
+  return (name) => gl.getUniformLocation(p, name);
+}
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+// small tiles, so no single draw is long enough for the system to reset the graphics driver
+async function tiles(x0, y0, w, h, size) {
+  gl.enable(gl.SCISSOR_TEST);
+  for (let y = 0; y < h; y += size) { for (let x = 0; x < w; x += size) { gl.scissor(x0 + x, y0 + y, size, size); gl.drawArrays(gl.TRIANGLES, 0, 3); } gl.finish(); await new Promise((r) => setTimeout(r)); }
+  gl.disable(gl.SCISSOR_TEST);
+}
+function picture(quality) {
+  if (gl.isContextLost() || gl.getError()) throw new Error("the graphics driver gave up");
+  const W = 2048, H = 1024, px = new Uint8ClampedArray(W * H * 4), row = W * 4; gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  const up = new Uint8ClampedArray(px.length); for (let y = 0; y < H; y++) up.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
+  const c = Object.assign(document.createElement("canvas"), { width: W, height: H }); c.getContext("2d").putImageData(new ImageData(up, W, H), 0, 0);
+  return c.toDataURL("image/webp", quality);
+}
+
+// ---- clouds: heaps of round puffs, ray-marched as real volumes with sunlight from the upper left ----
+const GX = 256, GY = 128, GZ = 112, DEPTH = GZ / GY;
+// `line` is the cloud's top edge as [x 0–2, height 0–1] points
+function heap(seed, line, base) {
+  const r = rng(seed), puffs = [];
+  const top = (x) => { for (let i = 1; i < line.length; i++) if (x <= line[i][0]) { const [a, b] = [line[i - 1], line[i]], t = (x - a[0]) / (b[0] - a[0]); return a[1] + (b[1] - a[1]) * t * t * (3 - 2 * t); } return line.at(-1)[1]; };
+  const x0 = line[0][0], x1 = line.at(-1)[0];
+  const fits = (p) => p[0] - p[3] > 0.09 && p[0] + p[3] < 1.91 && p[1] + p[3] < 0.97 && Math.abs(p[2]) + p[3] < DEPTH / 2 - 0.01;
+  // the body, filled from the base up to the edge line
+  for (let i = 0, n = 0; i < 4000 && n < 46; i++) {
+    const x = x0 + (x1 - x0) * r(), h = top(x) - base; if (h < 0.05) continue;
+    const k = Math.min(0.17, h * (0.26 + r() * 0.24)) * (0.75 + r() * 0.4), y = base + k * 0.2 + (h - k * 1.2) * Math.sqrt(r());
+    const p = [x, y, (r() - 0.5) * 0.36, k]; if (y + k <= top(x) + 0.02 && fits(p)) { puffs.push(p); n++; }
+  }
+  // two rounds of smaller puffs budding from the upper, camera-facing side
+  for (const [count, lo, hi] of [[150, 0.34, 0.56], [420, 0.26, 0.46]]) {
+    const from = puffs.length;
+    for (let i = 0, n = 0; i < count * 6 && n < count; i++) {
+      const b = puffs[Math.floor(r() * from)], a = r() * 6.2832, u = r() * 1.25 - 0.25, s = Math.sqrt(1 - Math.min(1, u * u)), k = b[3] * (lo + r() * (hi - lo));
+      if (k < 0.012) continue;
+      const p = [b[0] + Math.cos(a) * s * b[3] * 0.86, b[1] + u * b[3] * 0.86, b[2] + Math.sin(a) * s * b[3] * 0.86, k]; if (fits(p)) { puffs.push(p); n++; }
+    }
+  }
+  return puffs;
+}
+function distances(puffs) {
+  const f = new Float32Array(GX * GY * GZ).fill(0.12), step = 1 / GY, k = 0.012;
+  for (const [x, y, z, r] of puffs) {
+    const m = r + 0.12, lim = (v, n) => Math.max(0, Math.min(n - 1, v));
+    const a = lim(Math.floor((x - m) / step), GX), b = lim(Math.ceil((x + m) / step), GX), c = lim(Math.floor((y - m) / step), GY), d = lim(Math.ceil((y + m) / step), GY), e = lim(Math.floor((z + DEPTH / 2 - m) / step), GZ), g = lim(Math.ceil((z + DEPTH / 2 + m) / step), GZ);
+    for (let kz = e; kz <= g; kz++) for (let ky = c; ky <= d; ky++) for (let kx = a, at = (kz * GY + ky) * GX + a; kx <= b; kx++, at++) {
+      const s = Math.hypot((kx + 0.5) * step - x, (ky + 0.5) * step - y, (kz + 0.5) * step - DEPTH / 2 - z) - r, o = f[at], h = Math.max(k - Math.abs(o - s), 0) / k;
+      f[at] = Math.min(o, s) - h * h * k * 0.25;
+    }
+  }
+  return f;
+}
+const CLOUD = `
+  uniform sampler3D F; uniform vec2 at; uniform float base, soft;
+  vec3 h3(vec3 p){ p = fract(p * vec3(.1031,.1030,.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+  float puffy(vec3 p){ vec3 i = floor(p), f = fract(p); float d = 1.; for(int z=-1;z<=1;z++) for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec3 g = vec3(x,y,z), r = g + h3(i + g) - f; d = min(d, dot(r,r)); } return sqrt(d); }
+  float vn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); 
+    return mix(mix(mix(h3(i).x,h3(i+vec3(1,0,0)).x,f.x),mix(h3(i+vec3(0,1,0)).x,h3(i+vec3(1,1,0)).x,f.x),f.y),mix(mix(h3(i+vec3(0,0,1)).x,h3(i+vec3(1,0,1)).x,f.x),mix(h3(i+vec3(0,1,1)).x,h3(i+vec3(1,1,1)).x,f.x),f.y),f.z); }
+  float dist(vec3 p){ return textureLod(F, vec3(p.x * .5, p.y, p.z / ${DEPTH.toFixed(4)} + .5), 0.).r; }
+  float low(float y){ return 1. - smoothstep(base, base + .34, y); }
+  float dens(vec3 p, bool fine){
+    float d = dist(p); if(d > .07) return 0.;
+    float l = low(p.y);
+    vec3 q = p + (vec3(vn(p * 9.), vn(p * 9. + 31.), vn(p * 9. + 67.)) - .5) * (.018 + .10 * l); d = dist(q);
+    if(fine) d += (puffy(q * 26.) - .5) * .014 + (vn(q * 60.) - .5) * .006;
+    float w = soft + .055 * l;                       // crisp at the top, dissolving at the base
+    return smoothstep(w, -w, d) * mix(1., .16, l * l) * smoothstep(base - .08, base + .10, p.y + (vn(p * 6.) - .5) * .10) * smoothstep(.01, .10, min(p.x, 2. - p.x));
+  }
+  void main(){
+    vec2 uv = (gl_FragCoord.xy - at) / vec2(512.); // x 0–2, y 0–1
+    vec3 sun = normalize(vec3(-.52, .74, .43)); const int N = 150; float dz = ${DEPTH.toFixed(4)} / float(N), T = 1.; vec3 c = vec3(0);
+    float j = h3(vec3(gl_FragCoord.xy, 3.)).x;
+    for(int i = 0; i < N; i++){
+      vec3 p = vec3(uv, ${(DEPTH / 2).toFixed(4)} - (float(i) + j) * dz); float d = dens(p, true); if(d < .004) continue;
+      float tau = 0., s = .008, x = .006; for(int k = 0; k < 11; k++){ tau += dens(p + sun * x, false) * s; x += s; s *= 1.34; }
+      float up = 0.; for(int k = 1; k <= 4; k++) up += dens(p + vec3(-.1,.9,.35) * float(k) * .035, false) * .035;
+      // light that bounces around inside keeps shaded puffs bright, as in a real cloud
+      float light = exp(-tau * 26.) * .62 + exp(-tau * 7.) * .38, open = exp(-up * 9.), hi = smoothstep(base, .85, p.y);
+      vec3 shade = mix(vec3(.50,.765,.975), vec3(.70,.875,1.), clamp(hi * .55 + open * .55, 0., 1.));
+      vec3 col = mix(shade, vec3(1.,.996,.985), clamp(light * 1.18, 0., 1.));
+      float a = 1. - exp(-d * dz * 95.); c += col * a * T; T *= 1. - a; if(T < .004) break;
+    }
+    float a = 1. - T; o = vec4(a > .002 ? c / a : vec3(.8,.92,1.), a);
+  }`;
+const SHAPES = [
+  { seed: 5, base: 0.13, soft: 0.006, line: [[0.05, 0.4], [0.3, 0.9], [0.62, 0.92], [0.95, 0.66], [1.25, 0.6], [1.6, 0.36], [1.94, 0.18]] },    // a tall bank sloping away to the right
+  { seed: 23, base: 0.13, soft: 0.006, line: [[0.06, 0.18], [0.35, 0.42], [0.7, 0.56], [1.0, 0.74], [1.3, 0.94], [1.62, 0.88], [1.94, 0.4]] },  // and one rising to the right
+  { seed: 58, base: 0.13, soft: 0.007, line: [[0.05, 0.22], [0.35, 0.55], [0.6, 0.42], [0.95, 0.66], [1.3, 0.48], [1.6, 0.58], [1.95, 0.2]] }, // a long low bank
+  { seed: 90, base: 0.2, soft: 0.010, line: [[0.1, 0.22], [0.5, 0.38], [0.9, 0.62], [1.15, 0.56], [1.45, 0.36], [1.9, 0.22]] },                 // a small drifting one
+];
+async function clouds() {
+  const u = program(CLOUD), t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, t);
+  for (const k of ["S", "T", "R"]) gl.texParameteri(gl.TEXTURE_3D, gl["TEXTURE_WRAP_" + k], gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  for (const [i, s] of SHAPES.entries()) {
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R16F, GX, GY, GZ, 0, gl.RED, gl.FLOAT, distances(heap(s.seed, s.line, s.base)));
+    const x = (i % 2) * 1024, y = i < 2 ? 512 : 0; gl.uniform2f(u("at"), x, y); gl.uniform1f(u("base"), s.base); gl.uniform1f(u("soft"), s.soft);
+    await tiles(x, y, 1024, 512, 128);
+  }
+  return picture(0.86);
+}
+
+(async () => {
+  window.baked = { "vr-clouds": await clouds() };
+  document.getElementById("out").innerHTML = `<a href="${window.baked["vr-clouds"]}" download="vr-clouds.webp">Save vr-clouds.webp</a><img src="${window.baked["vr-clouds"]}">`;
+  document.title = "Done";
+})().catch((e) => { document.title = "Failed"; document.getElementById("out").textContent = e; });
+</script>
