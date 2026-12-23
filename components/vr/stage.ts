@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { easeInOut, lerp, seg } from "../stories/scroll";
 import { CAM_Y, CAM_Z, createPark } from "./park";
-import { createGoggles, LENS } from "./goggles";
+import { createGoggles, LENS, MERGED } from "./goggles";
 import { createSpace, STOP, STOPS, studio } from "./space";
 import { disposeTree } from "./kit";
 import { loadTextures } from "./texture";
@@ -81,13 +81,15 @@ export function createStage(canvas: HTMLCanvasElement, opts: { reduced: boolean;
   dusk.frustumCulled = false; dusk.renderOrder = 10; park.scene.add(dusk);
   const glassScene = new THREE.Scene(); glassScene.add(goggles.glass);
 
-  let p = 0, ratio = Math.min(window.devicePixelRatio || 1, small ? 1.75 : 2), rest = 3.6, shift = 0, portrait = false, masked: boolean | null = null;
+  let p = 0, ratio = Math.min(window.devicePixelRatio || 1, small ? 1.75 : 2), rest = 3.6, near = 0.12, shift = 0, portrait = false, masked: boolean | null = null;
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
 
-  /** Is the lens so close that the goggles hide the whole park? Measured from the centred lens to the mask's edges. */
+  /** Half the height and width of what's in view at this distance. */
+  function reach(dist: number) { const hh = dist * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)); return [hh, hh * cam.aspect]; }
+  /** Are the goggles so close that they hide the whole park? Measured from between the lenses to the mask's edges. */
   function covered(dist: number) {
-    const hh = dist * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), hw = hh * cam.aspect;
-    return Math.hypot(Math.max(0, hw - 0.18), Math.max(0, hh - 0.15)) < 0.36 && (hh < 0.2 || hw < 0.25); // rounded corner, nose notch
+    const [hh, hw] = reach(dist);
+    return Math.hypot(Math.max(0, hw - 0.62), Math.max(0, hh - 0.17)) < 0.36 && hh < 0.27; // rounded corner, nose notch
   }
   function sharpness(v: number) { ratio = v; renderer.setPixelRatio(v); space.sharpness(v); }
 
@@ -102,6 +104,10 @@ export function createStage(canvas: HTMLCanvasElement, opts: { reduced: boolean;
     // lens shift instead of tilting up: the castle sits low in the frame and its walls stay upright
     shift = portrait ? 0.66 : 0.75;
     rest = Math.max(4.3, 1.55 / (half * aspect));
+    // the zoom ends a little past the point where the merged lenses reach every corner of the screen
+    let edge = 0.35;
+    while (Math.hypot(Math.max(MERGED.x, edge * aspect - MERGED.x), edge) > LENS.r) edge -= 0.005;
+    near = (edge / half) * 0.55;
     renderer.setPixelRatio(ratio); renderer.setSize(w, h, false);
     spaceCam.updateProjectionMatrix();
     park.layout(portrait); space.layout(portrait); space.sharpness(ratio);
@@ -114,8 +120,8 @@ export function createStage(canvas: HTMLCanvasElement, opts: { reduced: boolean;
     const rise = easeInOut(seg(p, ...BEATS.rise)), spin = easeInOut(seg(p, ...BEATS.spin)), zoom = seg(p, ...BEATS.zoom);
     const inside = zoom >= 1;
 
-    // zoom so the lens grows steadily: its distance shrinks by an equal ratio each step
-    const near = 0.12, start = rest + LENS.z, dist = start * Math.pow(near / start, smooth(zoom));
+    // zoom so the lenses grow steadily: their distance shrinks by an equal ratio each step
+    const start = rest + LENS.z, dist = start * Math.pow(near / start, smooth(zoom));
     if (!inside) {
       cam.position.set(pointer.sx * 0.35, lerp(CAM_Y, 1.25, rise) - pointer.sy * 0.12, lerp(CAM_Z, 9.6, easeInOut(seg(p, 0, 0.3))));
       cam.updateProjectionMatrix();
@@ -124,9 +130,10 @@ export function createStage(canvas: HTMLCanvasElement, opts: { reduced: boolean;
 
       const g = goggles.root, centre = smooth(seg(zoom, 0, 0.55)), bob = (1 - centre) * (opts.reduced ? 0 : 1);
       g.visible = rise > 0;
-      // the lens on the viewer's right is centred before we dive into it
-      const lensX = LENS.x;
-      g.position.set(-lensX * centre, lerp(lerp(-3.6, -0.16, rise) + Math.sin(t * 1.1) * 0.05 * bob, -LENS.y, centre), -(dist - LENS.z));
+      // both lenses come at us side by side, and slide into one as they fill the view
+      const merged = smooth(seg(-Math.log(reach(dist)[1]), -Math.log(1.05), -Math.log(0.34)));
+      goggles.merge(merged);
+      g.position.set(0, lerp(lerp(-3.6, -0.16, rise) + Math.sin(t * 1.1) * 0.05 * bob, -LENS.y, centre), lerp(LENS.z, MERGED.z, merged) - dist);
       g.rotation.set(lerp(0.5, 0.06, rise) * (1 - centre) - pointer.sy * 0.12 * bob, spin * Math.PI + (1 - rise) * -0.9 + pointer.sx * 0.3 * bob, Math.sin(t * 0.8) * 0.03 * bob);
       if (!opts.reduced) goggles.blink(t);
       const dark = smooth(seg(p, ...BEATS.dusk));
