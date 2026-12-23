@@ -6,6 +6,7 @@ import { api } from "@/lib/client";
 import { saleTimeLabel, timeAgo, clockTime } from "@/lib/format";
 import { Loading } from "@/components/ui";
 import { Pager } from "@/components/admin/Pager";
+import { MemberChangeNotes, type MemberChangeNote } from "@/components/admin/ChangeNumber";
 
 type Log = {
   id: string;
@@ -33,6 +34,7 @@ type Log = {
   voided: boolean;
   voidedAt: string | null;
   voidedByName: string | null;
+  memberChanges: MemberChangeNote[];
 };
 
 const FILTERS = ["all", "game", "item"] as const;
@@ -84,6 +86,7 @@ export default function AdminLogsPage() {
                 </div>
                 <p className="text-xs text-white/45">{l.player ? `${l.player.firstName ?? "—"} · ${l.player.phone}` : "Walk-in guest · no phone"}</p>
                 {l.edited && <p className="mt-1 text-xs text-amber-800">Quantity corrected from {l.originalQuantity ?? "—"} to {l.quantity}{l.originalAmountLabel ? ` · original total ${l.originalAmountLabel}` : ""}{l.editedByName ? ` · by ${l.editedByName}` : ""}{l.editedAt ? ` · ${timeAgo(l.editedAt)}` : ""}</p>}
+                <MemberChangeNotes changes={l.memberChanges} />
                 {l.voided && <p className="mt-1 text-xs text-red-700">Voided{l.voidedByName ? ` by ${l.voidedByName}` : ""}{l.voidedAt ? ` · ${timeAgo(l.voidedAt)}` : ""} · excluded from revenue{l.walkIn ? "" : " and member spend"}</p>}
                 {l.entrySource === "manual" && <p className="mt-1 text-xs font-semibold text-[#0d47a1]">Manual entry by {l.recordedByName ?? "operator"} · {l.occurredDate} {l.occurredTime ?? "time not recorded"} {l.entryTimezone}</p>}
                 {l.entrySource === "manual" && l.entryNote && <p className="mt-0.5 text-xs text-white/50">{l.entryNote}</p>}

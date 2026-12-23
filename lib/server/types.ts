@@ -73,6 +73,19 @@ export type Purchase = {
   // void (manager/admin) — kept for audit but excluded from revenue & spend
   voidedAt?: number | null;
   voidedByName?: string | null;
+  // moved to another member because it was logged on the wrong number
+  memberChanges?: MemberChange[];
+};
+
+// phone and playerId are null for a walk-in sale
+export type MemberChange = {
+  at: number;
+  byId: string;
+  byName: string;
+  fromPlayerId: string | null;
+  fromPhone: string | null;
+  toPlayerId: string | null;
+  toPhone: string | null;
 };
 
 export type Reward = {

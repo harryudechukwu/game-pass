@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Pencil, Minus, Plus, Check, X, ClockCounterClockwise as History } from "@phosphor-icons/react";
+import { Pencil, Phone, Minus, Plus, Check, X, ClockCounterClockwise as History } from "@phosphor-icons/react";
 import { api, ApiClientError } from "@/lib/client";
 import { saleTimeLabel, timeAgo } from "@/lib/format";
 import { Loading, ErrorNote } from "@/components/ui";
 import { Pager } from "@/components/admin/Pager";
 import { useAdmin } from "@/components/admin/AdminShell";
+import { ChangeNumberModal, MemberChangeNotes, type MemberChangeNote } from "@/components/admin/ChangeNumber";
 
 type Sale = {
   id: string;
@@ -31,6 +32,7 @@ type Sale = {
   occurredDate: string | null;
   occurredTime: string | null;
   entryTimezone: string | null;
+  memberChanges: MemberChangeNote[];
 };
 
 export default function AdminSalesPage() {
@@ -40,6 +42,7 @@ export default function AdminSalesPage() {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [qty, setQty] = useState(1);
+  const [moving, setMoving] = useState<string | null>(null); // sale whose number is being changed
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
@@ -78,13 +81,14 @@ export default function AdminSalesPage() {
   }
 
   if (loading) return <Loading />;
+  const canManage = admin != null && ["admin", "manager"].includes(admin.role);
 
   return (
     <div className="space-y-5">
       <div className="admin-head space-y-3">
         <h1 className="text-2xl font-black tracking-tight">Sales</h1>
-        <p className="text-sm text-white/50">Review attendant sales and tagged manual entries. Fix quantities or void incorrect records.</p>
-        {admin && ["admin", "manager"].includes(admin.role) && <Link href="/admin/sales/new" className="btn-primary w-full"><Plus size={18} /> Record missed sale</Link>}
+        <p className="text-sm text-white/50">Review attendant sales and tagged manual entries. Fix quantities, {canManage ? "move a sale to the right number, " : ""}or void incorrect records.</p>
+        {canManage && <Link href="/admin/sales/new" className="btn-primary w-full"><Plus size={18} /> Record missed sale</Link>}
       </div>
 
       {error && <ErrorNote message={error} />}
@@ -98,17 +102,18 @@ export default function AdminSalesPage() {
         {rows.length === 0 && <p className="p-6 text-center text-sm text-white/40">No sales yet.</p>}
         {rows.map((s) => (
           <div key={s.id} className={`px-4 py-3 ${s.voided ? "opacity-55" : ""}`}>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 md:flex-nowrap">
               <div className="min-w-0 flex-1">
                 <p className={`truncate font-medium ${s.voided ? "line-through" : ""}`}>{s.name}{s.quantity > 1 ? ` ×${s.quantity}` : ""}</p>
-                <p className="text-xs text-white/45">{s.player ? (s.player.firstName ?? s.player.phone) : s.walkIn ? "Walk-in guest" : "Unknown member"} · {saleTimeLabel(s)}</p>
+                <p className="text-xs text-white/45">{s.player ? [s.player.firstName, s.player.phone].filter(Boolean).join(" · ") : s.walkIn ? "Walk-in guest" : "Unknown member"} · {saleTimeLabel(s)}</p>
               </div>
               <span className={`shrink-0 font-bold ${s.voided ? "text-white/40 line-through" : "text-[#0d47a1]"}`}>{s.amountLabel}</span>
               {!s.voided && editing !== s.id && (
-                <>
-                  <button className="btn-ghost !px-2.5 !py-1.5 text-xs" onClick={() => startEdit(s)}><Pencil size={13} /> Fix qty</button>
-                  <button className="btn-ghost !px-2.5 !py-1.5 text-xs" onClick={() => voidSale(s)}><X size={13} /> Void</button>
-                </>
+                <div className="flex w-full gap-2 md:w-auto">
+                  <button className="btn-ghost flex-1 whitespace-nowrap !px-2.5 !py-1.5 text-xs" onClick={() => startEdit(s)}><Pencil size={13} /> Fix qty</button>
+                  {canManage && <button className="btn-ghost flex-1 whitespace-nowrap !px-2.5 !py-1.5 text-xs" onClick={() => { setError(""); setMoving(s.id); }}><Phone size={13} /> Change number</button>}
+                  <button className="btn-ghost flex-1 whitespace-nowrap !px-2.5 !py-1.5 text-xs" onClick={() => voidSale(s)}><X size={13} /> Void</button>
+                </div>
               )}
             </div>
 
@@ -132,6 +137,7 @@ export default function AdminSalesPage() {
                 <History size={12} /> Corrected from ×{s.originalQuantity} ({s.originalAmountLabel}){s.editedByName ? ` by ${s.editedByName}` : ""}
               </p>
             )}
+            <MemberChangeNotes changes={s.memberChanges} />
             {s.entrySource === "manual" && (
               <div className="mt-2 space-y-1 text-xs">
                 <p className="inline-flex items-center gap-1.5 rounded-full bg-[#e3f3fd] px-2.5 py-1 font-semibold text-[#0d47a1]"><History size={12} /> Manual entry{s.recordedByName ? ` by ${s.recordedByName}` : ""}</p>
@@ -148,6 +154,7 @@ export default function AdminSalesPage() {
         ))}
       </div>
       <Pager page={page} pages={pages} onPage={setPage} />
+      {moving && <ChangeNumberModal saleId={moving} onClose={() => setMoving(null)} onMoved={() => load()} />}
     </div>
   );
 }

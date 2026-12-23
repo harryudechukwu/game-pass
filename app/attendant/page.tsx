@@ -6,7 +6,7 @@ import { Scan, Check, UserPlus, MagnifyingGlass as Search, Gift, ArrowCounterClo
 import Link from "next/link";
 import { X } from "lucide-react";
 import { api, ApiClientError } from "@/lib/client";
-import { money, durationLabel } from "@/lib/format";
+import { money, durationLabel, formatPhone } from "@/lib/format";
 import { Spinner, ErrorNote } from "@/components/ui";
 import { TimeKeeper } from "@/components/attendant/TimeKeeper";
 
@@ -123,6 +123,8 @@ export default function AttendantPage() {
 
   const total = cart.reduce((s, l) => s + l.ref.priceKobo * l.qty, 0);
   const cartCount = cart.reduce((s, l) => s + l.qty, 0);
+  // the lookup lags behind typing, so only trust it for the number on screen
+  const customer = lookup?.phone === phone.replace(/\s+/g, "") ? lookup : null;
   const canReview = walkIn || phone.replace(/\s+/g, "").length >= 6;
 
   async function submitOrder() {
@@ -227,7 +229,8 @@ export default function AttendantPage() {
           <div className="card mx-auto max-w-lg border-2 border-emerald-400/30 p-8 text-center">
             <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-400/15 text-emerald-300"><Check size={34} /></div>
             <h1 className="text-2xl font-black">Order logged</h1>
-            <p className="mt-1 text-white/60">{result.purchases.length} item{result.purchases.length > 1 ? "s" : ""} for <b className="text-white">{result.player ? result.player.firstName ?? result.player.phone : "Walk-in guest"}</b>{result.isNewPlayer && " (new member)"}.</p>
+            <p className="mt-1 text-white/60">{result.purchases.length} item{result.purchases.length > 1 ? "s" : ""} for <b className="text-white">{result.player ? result.player.firstName ?? (result.isNewPlayer ? "a new member" : "a member") : "Walk-in guest"}</b>.</p>
+            {result.player && <p className="mt-1 text-xl font-black tabular-nums text-[#0d47a1]">{formatPhone(result.player.phone)}</p>}
             <div className="mx-auto mt-4 max-w-sm space-y-1 rounded-xl border border-white/10 bg-white/5 p-3 text-left text-sm">
               {result.purchases.map((p, i) => (
                 <div key={i} className="flex items-center justify-between gap-2">
@@ -252,10 +255,16 @@ export default function AttendantPage() {
             <p className="mt-1 text-white/55">Check the details before you log it.</p>
             {error && <div className="mt-4"><ErrorNote message={error} /></div>}
             <div className="mt-4 rounded-xl border border-white/10 bg-white/5 p-4">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-white/50">Customer</span>
-                <span className="font-semibold">{walkIn ? "Walk-in guest · no phone" : lookup?.player?.firstName ?? phone}{!walkIn && lookup && !lookup.found ? " · new member" : ""}</span>
-              </div>
+              <p className="text-sm text-white/50">Customer</p>
+              {walkIn ? (
+                <p className="text-2xl font-black text-[#0d47a1]">Walk-in · no phone</p>
+              ) : (
+                <>
+                  <p className="break-all text-3xl font-black tabular-nums text-[#0d47a1]">{formatPhone(phone.trim())}</p>
+                  {customer?.found && <p className="mt-0.5 flex items-center gap-1.5 text-base font-semibold"><Check size={16} className="shrink-0" /> {customer.player?.name ?? "Registered, no name saved"}</p>}
+                  {customer && !customer.found && <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-400/10 px-3 py-2 text-sm text-amber-300"><UserPlus size={16} className="mt-0.5 shrink-0" /> New number. Read it back to the customer before you log this.</p>}
+                </>
+              )}
               <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
                 {cart.map((l) => (
                   <div key={l.key} className="flex items-center justify-between gap-2 text-sm">
@@ -330,9 +339,9 @@ export default function AttendantPage() {
                   <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
                   <input className="input pl-9 text-lg" inputMode="tel" placeholder="e.g. 08012345678" value={phone} onChange={(e) => setPhone(e.target.value)} autoFocus />
                 </div>}
-                {!walkIn && lookup && (
+                {!walkIn && customer && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {lookup.found && lookup.player ? (
+                    {customer.found && customer.player ? (
                       <>
                         <span className="pill"><Check size={14} /> Registered</span>
                         <Link href={`/attendant/history/${encodeURIComponent(phone.replace(/\s+/g, ""))}`} className="inline-flex items-center gap-1.5 rounded-lg border border-b-[3px] border-[#dfe3e9] bg-white px-3 py-1.5 text-sm font-semibold text-[#0d47a1]"><ClockCounterClockwise size={15} /> View history</Link>

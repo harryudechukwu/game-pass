@@ -4,9 +4,10 @@ import { cols } from "@/lib/server/db";
 import { verifyPassword } from "@/lib/server/password";
 import { knownItemCost, snapshotItemCost, summarizeItemSales } from "@/lib/server/item-profit";
 import { memberSpendById } from "@/lib/server/customer-spend";
+import { orderLinesFilter, uncoveredRewards } from "@/lib/server/sale-member";
 import { venueNow, venueDayRange, venueDateOnlyEpoch, venueDateTimeEpoch, venueTimeEpoch, saleHour, DEFAULT_TZ, minutesLabel } from "@/lib/server/tz";
 import type { SessionCtx } from "@/lib/server/session";
-import type { Attendant, Game, Item, Player, Purchase, Reward } from "@/lib/server/types";
+import type { Attendant, Game, Item, MemberChange, Player, Purchase, Reward } from "@/lib/server/types";
 
 // Server-side domain engine over MongoDB. Mirrors the previous localStorage
 // engine, but async and cookie-session based (session identity comes in via ctx;
@@ -68,6 +69,9 @@ function sPurchase(p: Purchase) {
     voided: p.voidedAt != null,
   };
 }
+function sMemberChanges(p: Purchase) {
+  return (p.memberChanges ?? []).map((m) => ({ at: iso(m.at), byName: m.byName, fromPhone: m.fromPhone, toPhone: m.toPhone }));
+}
 function sPlayer(p: Player) {
   return { id: p._id, phone: p.phone, name: p.name, firstName: firstNameOf(p.name), createdAt: iso(p.createdAt) };
 }
@@ -78,6 +82,17 @@ type Cols = Awaited<ReturnType<typeof cols>>;
 async function spentOf(c: Cols, playerId: string): Promise<number> {
   const agg = await c.purchases.aggregate([{ $match: { playerId, voidedAt: null } }, { $group: { _id: null, total: { $sum: "$amountKobo" } } }]).toArray();
   return agg[0]?.total ?? 0;
+}
+// Names of rewards this member already claimed but whose spend they no longer have,
+// e.g. after a sale of theirs was voided or moved to someone else.
+async function uncoveredRewardNames(c: Cols, playerId: string): Promise<string[]> {
+  const reds = await c.redemptions.find({ playerId }).toArray();
+  if (reds.length === 0) return [];
+  const [spent, claimed] = await Promise.all([
+    spentOf(c, playerId),
+    c.rewards.find({ _id: { $in: reds.map((x) => x.rewardId) } }).toArray(),
+  ]);
+  return uncoveredRewards(claimed, spent).map((rw) => rw.name);
 }
 function gamesPlayedOf(c: Cols, playerId: string): Promise<number> {
   return c.purchases.countDocuments({ playerId, kind: "game", mainEndsAt: { $lte: Date.now() }, voidedAt: null });
@@ -1037,6 +1052,7 @@ async function adminApi(c: Cols, r: string[], method: string, b: Body, query: UR
           originalQuantity: p.originalQuantity ?? null,
           originalAmountLabel: p.originalAmountKobo != null ? ngn(p.originalAmountKobo) : null,
           voided: p.voidedAt != null, voidedByName: p.voidedByName ?? null,
+          memberChanges: sMemberChanges(p),
         };
       }),
       total, page, pages: pagesOf(total, size),
@@ -1105,13 +1121,64 @@ async function adminApi(c: Cols, r: string[], method: string, b: Body, query: UR
     }
     let rewardWarning: string | null = null;
     if (purchase.playerId != null) {
-      const spent = await spentOf(c, purchase.playerId);
-      const reds = await c.redemptions.find({ playerId: purchase.playerId }).toArray();
-      const rwds = reds.length ? await c.rewards.find({ _id: { $in: reds.map((x) => x.rewardId) } }).toArray() : [];
-      const shortfall = rwds.filter((rw) => spent < rw.spendRequiredKobo).map((rw) => rw.name);
+      const shortfall = await uncoveredRewardNames(c, purchase.playerId);
       rewardWarning = shortfall.length ? `Heads up: this member is now below the threshold for already-claimed reward(s): ${shortfall.join(", ")}.` : null;
     }
     return { ok: true, warning: [stockWarning, rewardWarning].filter(Boolean).join(" ") || null };
+  }
+  // change number (manager/admin) — moves a whole order logged on the wrong number
+  // to the right member. Only who it belongs to changes: the sale time, timers,
+  // stock and the attendant's credit stay as they were.
+  if (r[1] === "sales" && r[2] && r[3] === "member" && (method === "GET" || method === "POST")) {
+    const me = await requireAdmin(ctx, c, "manager");
+    const sale = await c.purchases.findOne({ _id: r[2] });
+    if (!sale) throw new HttpError(404, "not_found", "Sale not found.");
+    if (sale.voidedAt != null) throw new HttpError(409, "sale_voided", "A voided sale can't be moved to another number.");
+    const [lines, from] = await Promise.all([
+      c.purchases.find(orderLinesFilter(sale)).toArray(),
+      sale.playerId == null ? null : c.players.findOne({ _id: sale.playerId }),
+    ]);
+
+    if (method === "GET") {
+      const phone = normPhone(query.get("phone"));
+      const found = phone.length >= 6 ? await c.players.findOne({ phone }) : null;
+      return {
+        lines: lines.map((p) => ({ id: p._id, kind: p.kind, name: p.name, quantity: p.quantity, amountLabel: ngn(p.amountKobo) })),
+        totalLabel: ngn(lines.reduce((s, p) => s + p.amountKobo, 0)),
+        playerId: sale.playerId,
+        current: from ? { firstName: firstNameOf(from.name), phone: from.phone } : null,
+        target: phone.length < 6 ? null : {
+          phone, found: found != null, same: found != null && found._id === sale.playerId,
+          name: found?.name ?? null, spentLabel: found ? ngn(await spentOf(c, found._id)) : null,
+        },
+      };
+    }
+
+    const changedMeanwhile = () => new HttpError(409, "sale_changed", "This sale changed while you were editing it. Close this and try again.");
+    if (b.fromPlayerId !== undefined && b.fromPlayerId !== sale.playerId) throw changedMeanwhile();
+    const walkIn = b.walkIn === true;
+    const phone = normPhone(b.phone);
+    if (!walkIn && phone.length < 6) throw new HttpError(400, "validation_error", "Enter the right phone number or choose walk-in guest.");
+    let to = walkIn ? null : await c.players.findOne({ phone });
+    if (walkIn ? sale.playerId == null : to != null && to._id === sale.playerId) {
+      throw new HttpError(409, "same_member", walkIn ? "This is already a walk-in sale." : "This sale is already on that number.");
+    }
+    if (!walkIn && !to) {
+      to = { _id: newId("ply"), phone, name: null, createdAt: Date.now() };
+      await c.players.insertOne(to);
+    }
+    const change: MemberChange = {
+      at: Date.now(), byId: me._id, byName: me.name,
+      fromPlayerId: sale.playerId, fromPhone: from?.phone ?? null,
+      toPlayerId: to?._id ?? null, toPhone: to?.phone ?? null,
+    };
+    const moved = await c.purchases.updateMany(orderLinesFilter(sale), { $set: { playerId: change.toPlayerId }, $push: { memberChanges: change } });
+    if (moved.modifiedCount === 0) throw changedMeanwhile();
+    const shortfall = sale.playerId == null ? [] : await uncoveredRewardNames(c, sale.playerId);
+    return {
+      ok: true, moved: moved.modifiedCount,
+      warning: shortfall.length ? `${from?.phone ?? "The old number"} already claimed ${shortfall.join(", ")}, and no longer has enough spend for it.` : null,
+    };
   }
 
   if (r[1] === "logs" && method === "GET") {
@@ -1138,6 +1205,7 @@ async function adminApi(c: Cols, r: string[], method: string, b: Body, query: UR
         originalQuantity: p.originalQuantity ?? null,
         originalAmountLabel: p.originalAmountKobo != null ? ngn(p.originalAmountKobo) : null,
         voidedAt: iso(p.voidedAt), voidedByName: p.voidedByName ?? null,
+        memberChanges: sMemberChanges(p),
       })),
       total, page, pages: pagesOf(total, size),
     };

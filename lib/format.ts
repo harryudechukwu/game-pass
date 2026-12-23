@@ -19,6 +19,14 @@ export function durationLabel(min: number | null | undefined): string {
   return `${min} min`;
 }
 
+// Groups a Nigerian mobile number so it's easy to read back to a customer.
+// Anything else is shown exactly as it was typed.
+export function formatPhone(phone: string): string {
+  const m = /^(0|\+?234)(\d{3})(\d{3})(\d{4})$/.exec(phone.replace(/\s+/g, ""));
+  if (!m) return phone;
+  return m[1] === "0" ? `0${m[2]} ${m[3]} ${m[4]}` : `${m[1]} ${m[2]} ${m[3]} ${m[4]}`;
+}
+
 export function timeAgo(date: string | Date): string {
   const d = typeof date === "string" ? new Date(date) : date;
   const diff = Date.now() - d.getTime();
